@@ -1,3 +1,4 @@
+import { registerDesktopCapture } from "./desktop-capture.mjs";
 import {
   app,
   BrowserWindow,
@@ -8609,10 +8610,10 @@ controlChannel:
 verified: true,
     };
 
-    const videoTarget =
-  getAirPlayVideoTarget(
-    verified.controlChannel.receiverInfo,
-  );
+    const videoTarget = {
+      ...getAirPlayVideoTarget(verified.controlChannel.receiverInfo),
+      audioAvailable: Boolean(verified.controlChannel.audioSetup?.remoteDataPort),
+    };
 
 console.log(
   "[AirSpan] Saved AirPlay pairing verified:",
@@ -9111,40 +9112,14 @@ ipcMain.handle(
   },
 );
 
-  session.defaultSession.setDisplayMediaRequestHandler(
-    async (_request, callback) => {
-      try {
-        const sources = await desktopCapturer.getSources({
-          types: ['screen'],
-        });
-
-        console.log(
-          '[AirSpan] screen sources:',
-          sources.map((source) => ({
-            id: source.id,
-            name: source.name,
-          })),
-        );
-
-        if (!sources.length) {
-          callback({});
-          return;
-        }
-
-        callback({
-          video: sources[0],
-          audio: "loopback",
-        });
-      } catch (error) {
-        console.error(
-          '[AirSpan] display capture failed:',
-          error,
-        );
-
-        callback({});
-      }
-    },
-  );
+  registerDesktopCapture({
+    ipcMain,
+    session: session.defaultSession,
+    desktopCapturer,
+    getHostFrame: () => mainWindow?.webContents.mainFrame,
+    origin: `http://127.0.0.1:${PORT}`,
+    platform: process.platform,
+  });
 
   await startServer();
 

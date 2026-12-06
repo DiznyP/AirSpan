@@ -12,7 +12,8 @@
     "test": "node --check electron/main.mjs && node --test electron/*.test.mjs",
     "desktop:dir": "npm run build && electron-builder --dir --win --x64",
     "desktop:dist": "npm run build && electron-builder --win --x64",
-    "desktop:portable": "npm run build && electron-builder --win portable --x64"
+    "desktop:portable": "npm run build && electron-builder --win portable --x64",
+    "test:share-restart": "npm run build && node --test tests/share-restart.test.mjs"
   },
   "dependencies": {
     "@noble/ciphers": "^2.4.0",
@@ -31,6 +32,7 @@
     "electron": "^38.1.0",
     "electron-builder": "^26.15.3",
     "lucide-react": "^0.510.0",
+    "playwright-core": "1.65.2",
     "qrcode": "^1.5.4",
     "react": "^19.2.0",
     "react-dom": "^19.2.0",

@@ -29,3 +29,6 @@ npm.cmd run desktop:dist
 ```
 
 The desktop build runs the bundled AirSpan server locally and serves the PC UI from Electron. The pairing origin uses the PC's LAN IPv4 address so a Mac on the same network can connect.
+
+With Google Chrome installed, run `npm run test:share-restart` to exercise
+three consecutive desktop shares against a simulated receiver.
