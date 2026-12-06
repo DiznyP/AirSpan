@@ -547,9 +547,45 @@ input:focus-visible {
 
 .stream-preferences {
   min-width: 0;
+  flex-wrap: wrap;
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   gap: 10px;
+}
+
+.system-audio-controls {
+  display: grid;
+  justify-items: start;
+  row-gap: 6px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.system-audio-controls legend {
+  padding: 0;
+}
+
+.system-audio-controls:disabled,
+.local-audio-option:has(input:disabled) {
+  color: var(--subtle);
+}
+
+.system-audio-controls :disabled,
+.local-audio-option:has(input:disabled) {
+  cursor: not-allowed;
+}
+
+.local-audio-option {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 0.75rem;
+  cursor: pointer;
+}
+
+.local-audio-option input {
+  accent-color: var(--blue);
 }
 
 .control-group-label {

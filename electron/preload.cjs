@@ -1,6 +1,11 @@
 const { contextBridge, ipcRenderer } = require("electron");
 
 contextBridge.exposeInMainWorld("airspanDesktop", {
+  ...(process.platform === "win32" && {
+    setMuteForNextCapture: (enabled) =>
+      ipcRenderer.invoke("airspan:set-mute-for-next-capture", enabled),
+  }),
+
   getPairingOrigin: () =>
     ipcRenderer.invoke("airspan:get-pairing-origin"),
 

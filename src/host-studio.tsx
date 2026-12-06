@@ -62,6 +62,7 @@ type AirPlayConnectionState = {
   paired: boolean;
 };
 type AirPlayVideoTarget = {
+  audioAvailable?: boolean;
   width: number;
   height: number;
   maxFPS: number;
@@ -124,12 +125,13 @@ export function QrPanel({ value }: { value: string }) {
   );
 }
 
-export function Button({ children, onClick, size, className = "", variant }: any) {
+export function Button({ children, onClick, size, className = "", variant, disabled }: any) {
   const isDanger = variant === "danger";
   return (
     <button
       type="button"
       onClick={onClick}
+      disabled={disabled}
       className={`button ${isDanger ? "button-danger" : "button-primary"} ${size === "lg" ? "button-large" : ""} ${className}`}
     >
       {children}
@@ -1604,6 +1606,11 @@ export function HostStudio() {
   const [quality, setQuality] = useState<QualityId>("sharp");
   const [audio, setAudio] = useState(true);
   const [sharing, setSharing] = useState(false);
+  const [starting, setStarting] = useState(false);
+  const [muteLocal, setMuteLocal] = useState(false);
+  const captureRef = useRef<AbortController | null>(null);
+  const quietCaptureRef = useRef<AbortController | null>(null);
+  const startPending = useRef(false);
   const [preview, setPreview] = useState<MediaStream | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [airPlayDevices, setAirPlayDevices] =
@@ -1636,13 +1643,10 @@ export function HostStudio() {
     useState(false);
   const [airPlayPairingDeviceId, setAirPlayPairingDeviceId] =
     useState<string | null>(null);
-  const [
-  airPlayVideoTarget,
-  setAirPlayVideoTarget,
-] =
-  useState<AirPlayVideoTarget | null>(
-    null,
-  );
+  const preparedAirPlay = useRef<{
+    device: AirPlayDevice;
+    target: AirPlayVideoTarget | null;
+  } | null>(null);
   const h264StopRef =
   useRef<
     (() => void) | null
@@ -1658,15 +1662,11 @@ export function HostStudio() {
   const airPlayPinInputRef =
     useRef<HTMLInputElement | null>(null);
   useEffect(() => {
-  return () => {
-    h264StopRef.current?.();
-    h264StopRef.current =
-      null;
-    airPlayAudioStopRef.current?.();
-    airPlayAudioStopRef.current =
-      null;
-  };
-}, []);
+    return () => {
+      captureRef.current?.abort();
+      stopAirPlayMedia();
+    };
+  }, []);
   useEffect(() => {
     airPlayPinValueRef.current =
       airPlayPin;
@@ -1885,13 +1885,9 @@ useEffect(() => {
           "error",
         ].includes(state.status)
       ) {
-        h264StopRef.current?.();
-        h264StopRef.current =
-          null;
-        airPlayAudioStopRef.current?.();
-        airPlayAudioStopRef.current =
-          null;
-        setAirPlayVideoTarget(null);
+        quietCaptureRef.current?.abort();
+        stopAirPlayMedia();
+        preparedAirPlay.current = null;
       }
     });
 
@@ -1913,6 +1909,7 @@ function stopAirPlayMedia() {
 async function startAirPlayMediaForStream(
   stream: MediaStream,
   target: AirPlayVideoTarget | null,
+  signal?: AbortSignal,
 ) {
   stopAirPlayMedia();
 
@@ -1920,12 +1917,20 @@ async function startAirPlayMediaForStream(
     return;
   }
 
+  if (preparedAirPlay.current?.target === target) {
+    preparedAirPlay.current.target = null;
+  }
+
   try {
-    airPlayAudioStopRef.current =
-      await startAirPlayAudioCapture(
-        stream,
-      );
+    const stopAudio = await startAirPlayAudioCapture(stream);
+    if (signal?.aborted) {
+      stopAudio?.();
+      signal.throwIfAborted();
+    }
+    if (signal && !stopAudio) throw new Error("System audio capture is unavailable.");
+    airPlayAudioStopRef.current = stopAudio;
   } catch (error) {
+    if (signal) throw error;
     airPlayAudioStopRef.current =
       null;
     console.error(
@@ -1997,11 +2002,13 @@ async function startAirPlayMediaForStream(
     "[AirSpan] Selected H.264 configuration:",
     selectedConfig,
   );
-  h264StopRef.current =
-    await startH264EncoderProbe(
-      stream,
-      selectedConfig,
-    );
+  signal?.throwIfAborted();
+  const stopVideo = await startH264EncoderProbe(stream, selectedConfig);
+  if (signal?.aborted) {
+    stopVideo();
+    signal.throwIfAborted();
+  }
+  h264StopRef.current = stopVideo;
 }
 
 async function connectAirPlayDevice(
@@ -2011,9 +2018,10 @@ async function connectAirPlayDevice(
     airPlayConnectAttemptRef.current + 1;
   airPlayConnectAttemptRef.current =
     attempt;
+  quietCaptureRef.current?.abort();
   stopAirPlayMedia();
   setConnectingAirPlayId(device.id);
-  setAirPlayVideoTarget(null);
+  preparedAirPlay.current = null;
   setShowAirPlayPin(false);
   setAirPlayPairingDeviceId(null);
   setAirPlayPin("");
@@ -2076,9 +2084,7 @@ async function connectAirPlayDevice(
 
   const videoTarget =
     result.videoTarget ?? null;
-  setAirPlayVideoTarget(
-    videoTarget,
-  );
+  preparedAirPlay.current = { device, target: videoTarget };
 
 console.log(
   "[AirSpan] Receiver video target:",
@@ -2086,7 +2092,7 @@ console.log(
 );
 
   if (
-    preview &&
+    preview?.active &&
     sharing &&
     videoTarget
   ) {
@@ -2160,8 +2166,9 @@ async function disconnectAirPlayDevice() {
   ).airspanDesktop;
 
   airPlayConnectAttemptRef.current += 1;
+  quietCaptureRef.current?.abort();
   stopAirPlayMedia();
-  setAirPlayVideoTarget(null);
+  preparedAirPlay.current = null;
   setConnectingAirPlayId(null);
   setShowAirPlayPin(false);
   setAirPlayStatus(
@@ -2228,7 +2235,7 @@ async function forgetAirPlayDevice(
       device.id
     ) {
       stopAirPlayMedia();
-      setAirPlayVideoTarget(null);
+      preparedAirPlay.current = null;
     }
 
     const result =
@@ -2371,149 +2378,99 @@ useEffect(() => {
     return `${origin}/display/${code}`;
   }, [code, pairingOrigin]);
 
-  useEffect(() => {
-    return () => {
-      preview?.getTracks().forEach((t) => t.stop());
-    };
-  }, [preview]);
-
   const connectedDisplays = session.peers.filter(
     (p) => p.connectionState === "connected" && p.name === "display",
   );
 
   async function startShare() {
-  setError(null);
+    if (startPending.current || captureRef.current) return;
+    startPending.current = true;
+    setStarting(true);
+    setError(null);
 
-  try {
-    const stream = await navigator.mediaDevices.getDisplayMedia({
-  video: true,
-  audio,
-});
+    const capture = new AbortController();
+    const { signal } = capture;
+    const quiet = audio && muteLocal && !!window.airspanDesktop?.setMuteForNextCapture;
+    captureRef.current = capture;
+    let stream: MediaStream | undefined;
+    const endCapture = () => {
+      stream?.getTracks().forEach(track => track.stop());
+      stopAirPlayMedia();
+      session.stopShare();
+      setPreview(null);
+      setSharing(false);
+      captureRef.current = null;
+      quietCaptureRef.current = null;
+    };
+    signal.addEventListener("abort", endCapture, { once: true });
 
-    console.log(
-      "[AirSpan] Display capture tracks:",
-      stream.getTracks().map((track) => ({
-        kind: track.kind,
-        label: track.label,
-        readyState: track.readyState,
-        settings: track.getSettings(),
-      })),
-    );
-
-    const video = stream.getVideoTracks()[0];
-
-    // A receiver may close its media socket after Stop sharing even though
-    // the user is still paired with it. Reconnect the selected paired device
-    // before starting the next media session so audio gets fresh sockets and
-    // a new clock mapping instead of silently sending into a dead channel.
-    let mediaTarget = airPlayVideoTarget;
-    if (
-      !mediaTarget &&
-      airPlayConnection.paired &&
-      !airPlayConnection.connected &&
-      [
-        "disconnected",
-        "offline",
-        "error",
-      ].includes(airPlayConnection.status) &&
-      activeAirPlayDevice
-    ) {
-      try {
-        mediaTarget =
-          await connectAirPlayDevice(
-            activeAirPlayDevice,
-          );
-      } catch (error) {
-        console.error(
-          "[AirSpan] Could not reconnect AirPlay before sharing:",
-          error,
-        );
+    try {
+      const prepared = preparedAirPlay.current;
+      let mediaTarget = prepared?.target;
+      const receiver = prepared?.device ?? activeAirPlayDevice;
+      if (!mediaTarget && receiver && (prepared || airPlayConnection.paired)) {
+        // The pairing is reusable, but each share needs fresh receiver ports.
+        mediaTarget = await connectAirPlayDevice(receiver);
+        if (!mediaTarget) {
+          throw new Error(`Could not start a new AirPlay session with ${receiver.name}. Reconnect and try again.`);
+        }
       }
-    }
 
-    if (mediaTarget) {
-      try {
-        await startAirPlayMediaForStream(
-          stream,
-          mediaTarget,
-        );
-      } catch (error) {
-        console.error(
-          "[AirSpan] Could not start AirPlay media:",
-          error,
-        );
-        setAirPlayStatus(
-          "The screen share started, but AirPlay media could not start. Reconnect the receiver and try again.",
-        );
+      signal.throwIfAborted();
+      if (quiet && !mediaTarget) throw new Error("Connect an AirPlay receiver to mute this PC.");
+      if (quiet && mediaTarget?.audioAvailable === false) {
+        if (preparedAirPlay.current) preparedAirPlay.current.target = null;
+        throw new Error("The receiver did not open its audio channel. Try sharing again.");
       }
-    } else {
-      console.log(
-        "[AirSpan] No AirPlay video target selected; skipping H.264 probe.",
-      );
-    }
+      if (quiet) quietCaptureRef.current = capture;
+      await window.airspanDesktop?.setMuteForNextCapture?.(quiet);
+      signal.throwIfAborted();
+      stream = await navigator.mediaDevices.getDisplayMedia({ video: true, audio });
+      if (signal.aborted) {
+        stream.getTracks().forEach(track => track.stop());
+        return;
+      }
 
-if (video) {
-  try {
-    
-  } catch {
-    // Cursor constraint is optional.
-  }
+      const onEnded = () => capture.abort();
+      stream.getVideoTracks()[0]?.addEventListener("ended", onEnded, { once: true });
+      if (quiet) stream.getAudioTracks()[0]?.addEventListener("ended", onEnded, { once: true });
 
-  video.addEventListener(
-  "ended",
-  () => {
-    stopAirPlayMedia();
+      if (mediaTarget) {
+        try {
+          await startAirPlayMediaForStream(stream, mediaTarget, quiet ? signal : undefined);
+        } catch (error) {
+          if (quiet) throw error;
+          setAirPlayStatus("AirPlay could not start. Reconnect the receiver and try again.");
+        }
+      }
 
-    session.stopShare();
-
-    setSharing(false);
-    setPreview(null);
-  },
-);
-}
-
-    setPreview(stream);
-    await session.share(stream, quality);
-    setSharing(true);
-  } catch (err) {
-    console.error("[AirSpan] Screen capture failed:", err);
-    stopAirPlayMedia();
-
-    const name = err instanceof Error ? err.name : "";
-
-    if (name === "NotAllowedError") {
-      setError("Screen sharing was blocked.");
-    } else if (name === "NotFoundError") {
-      setError("No screen or window was available to capture.");
-    } else if (name === "NotSupportedError") {
-      setError(
-        "Screen capture is not supported by this Electron configuration."
-      );
-    } else {
-      setError(
-        err instanceof Error
-          ? `Could not start capture: ${err.message}`
-          : "Could not start capture."
-      );
+      signal.throwIfAborted();
+      setPreview(stream);
+      await session.share(stream, quality);
+      if (signal.aborted) {
+        session.stopShare();
+        return;
+      }
+      setSharing(true);
+    } catch (err) {
+      if (signal.aborted) return;
+      capture.abort();
+      const messages: Record<string, string> = {
+        NotAllowedError: "Screen sharing was blocked.",
+        NotFoundError: "No screen or window was available to capture.",
+        NotSupportedError: "Screen capture is not supported by this Electron configuration.",
+      };
+      const message = err instanceof Error ? messages[err.name] || err.message : String(err);
+      setError(message);
+    } finally {
+      startPending.current = false;
+      setStarting(false);
     }
   }
-}
 
   function stop() {
-  stopAirPlayMedia();
-
-  session.stopShare();
-
-  preview
-    ?.getTracks()
-    .forEach(
-      (track) =>
-        track.stop(),
-    );
-
-  setPreview(null);
-  setSharing(false);
-}
+    captureRef.current?.abort();
+  }
 
   async function changeQuality(id: QualityId) {
     setQuality(id);
@@ -2768,22 +2725,29 @@ if (video) {
                 </div>
               </div>
 
-              <div>
-                <span className="control-group-label">System audio</span>
+              <fieldset className="system-audio-controls" disabled={starting || sharing}>
+                <legend className="control-group-label">System audio</legend>
                 <button
                   type="button"
                   className="icon-toggle"
                   aria-label={audio ? "Turn system audio off" : "Turn system audio on"}
                   aria-pressed={audio}
-                  title={sharing ? "Stop sharing to change audio capture" : undefined}
-                  disabled={sharing}
-                  onClick={() => {
-                    setAudio((enabled) => !enabled);
-                  }}
+                  onClick={() => setAudio((enabled) => !enabled)}
                 >
                   {audio ? <Volume2 size={17} /> : <VolumeX size={17} />}
                 </button>
-              </div>
+                {window.airspanDesktop?.setMuteForNextCapture && (
+                  <label className="local-audio-option">
+                    <input
+                      type="checkbox"
+                      checked={audio && muteLocal}
+                      disabled={!audio}
+                      onChange={event => setMuteLocal(event.target.checked)}
+                    />
+                    Mute this PC
+                  </label>
+                )}
+              </fieldset>
             </div>
 
             {sharing ? (
@@ -2792,7 +2756,7 @@ if (video) {
                 Stop sharing
               </Button>
             ) : (
-              <Button onClick={startShare} size="lg">
+              <Button onClick={startShare} disabled={starting || isAirPlayBusy} size="lg">
                 <MonitorUp size={17} />
                 Share screen
               </Button>

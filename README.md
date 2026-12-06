@@ -67,8 +67,8 @@ Only download AirSpan from this repository's official Releases page. Do not cont
 2. Select the receiver.
 3. If the receiver displays a PIN, enter it in AirSpan and submit it.
 4. Choose **Sharp** or **Smooth** picture mode.
-5. Turn system audio on or off before starting the stream.
-6. Select **Share screen**, then choose a display or application window.
+5. Turn **System audio** on to send desktop sound. On Windows, select **Mute this PC** to silence the default playback device while streaming to the selected AirPlay receiver.
+6. Select **Share screen** to start desktop mirroring.
 7. Select **Stop sharing** when finished. Use **Disconnect** to end the receiver session completely.
 
 Use **Forget** to remove a saved pairing. The next connection will require a new receiver PIN when the receiver requests one.
